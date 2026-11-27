@@ -1,0 +1,44 @@
+{% extends "scraper/base.html" %}
+{% block title %}{{ restaurant }}{% endblock %}
+{% block content %}
+<h1>{{ restaurant.restaurant_name|default:restaurant.restaurant_url }}</h1>
+<p class="muted">
+  {% if restaurant.location_id %}
+    <a href="{% url 'home' %}?location={{ restaurant.location_id }}"><strong>{{ restaurant.city }}</strong></a>
+    · Request ID: <code>{{ restaurant.request_id|default:restaurant.location_id }}</code> ·
+  {% else %}
+    {{ restaurant.city }} ·
+  {% endif %}
+  <a href="{{ restaurant.restaurant_url }}" target="_blank" rel="noopener">View on Zomato</a>
+</p>
+
+<table style="margin-bottom:12px">
+  <tr><th style="width:180px">Zomato ID</th><td><code>{{ restaurant.restaurant_id|default:"–" }}</code></td></tr>
+  <tr><th style="width:180px">Rating</th><td>{{ restaurant.rating|default:"–" }}</td></tr>
+  <tr><th>Cuisine</th><td>{{ restaurant.cuisine|default:"–" }}</td></tr>
+  <tr><th>Phone</th><td>{{ restaurant.mobile_number|default:"–" }}</td></tr>
+  <tr><th>Address</th><td>{{ restaurant.address|default:"–" }}</td></tr>
+  <tr><th>Postal code</th><td>{{ restaurant.postal_code|default:"–" }}</td></tr>
+  <tr><th>Opening hours</th><td>{{ restaurant.opening_hours|default:"–" }}</td></tr>
+  <tr><th>Restaurant UUID</th><td><code>{{ restaurant.restaurant_uuid }}</code></td></tr>
+  <tr><th>Reviews</th><td>{{ reviews|length }} saved
+    <span class="badge b-{{ restaurant.display_review_status }}">{{ restaurant.display_review_status }}</span></td></tr>
+</table>
+
+<details class="dropdown" open>
+  <summary>Reviews ({{ reviews|length }})</summary>
+  <div class="dropdown-body">
+    {% for review in reviews %}
+    <div class="card" style="margin-bottom:8px">
+      <div class="muted" style="font-size:12px">Page {{ review.page }} · #{{ review.position|add:1 }}
+        · Request ID: <code>{{ review.request_id|default:restaurant.request_id }}</code>
+        · Restaurant UUID: <code>{{ review.restaurant_uuid|default:restaurant.restaurant_uuid }}</code>
+      </div>
+      {{ review.review_text|default:"no text"|linebreaksbr }}
+    </div>
+    {% empty %}
+    <p class="muted" style="margin:0">No reviews saved.</p>
+    {% endfor %}
+  </div>
+</details>
+{% endblock %}

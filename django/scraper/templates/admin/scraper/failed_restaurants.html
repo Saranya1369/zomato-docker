@@ -1,0 +1,58 @@
+{% extends "admin/base_site.html" %}
+{% block title %}failed_restaurants | {{ site_title }}{% endblock %}
+{% block extrastyle %}{{ block.super }}
+<style>
+  .failed-table { width:100%; border-collapse:collapse; background:#fff; }
+  .failed-table th, .failed-table td { padding:8px 10px; border-bottom:1px solid #e4e7ec; text-align:left; vertical-align:top; }
+  .failed-table th { background:#f8f9fb; }
+  .failed-table .failed { color:#b42318; font-weight:700; }
+  .failed-table .success { color:#067647; font-weight:700; }
+  .failed-table .retrying { color:#b54708; font-weight:700; }
+  .failed-table .cancelled { color:#667085; font-weight:700; }
+  .failed-table .error { max-width:360px; color:#667085; font-size:12px; }
+</style>
+{% endblock %}
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+  <a href="{% url 'admin:index' %}">Home</a> ›
+  <a href="{% url 'admin:scraper_scraperun_changelist' %}">Runs</a> › failed_restaurants
+</div>
+{% endblock %}
+{% block content %}
+<div id="content-main">
+  <div class="module">
+    <h2>failed_restaurants</h2>
+    <p class="help">Restaurants whose first scrape attempt failed. Status shows the retry where they recovered, or failed after all retries.</p>
+    <table class="failed-table">
+      <thead>
+        <tr>
+          <th>Restaurant</th>
+          <th>Zomato ID</th>
+          <th>City</th>
+          <th>Run</th>
+          <th>Attempts</th>
+          <th>Status</th>
+          <th>Stage</th>
+          <th>Error</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in failed_restaurants %}
+        <tr>
+          <td><a href="{% url 'admin:scraper_restaurant_change' row.restaurant.id %}">{{ row.restaurant.restaurant_name|default:row.restaurant.restaurant_url }}</a></td>
+          <td><code>{{ row.restaurant.restaurant_id|default:"–" }}</code></td>
+          <td>{{ row.restaurant.city }}</td>
+          <td><a href="{% url 'admin:scraper_scraperun_change' row.run.id %}">#{{ row.run.id }}</a></td>
+          <td>{{ row.job.attempts }}</td>
+          <td class="{{ row.status_class }}">{{ row.status }}</td>
+          <td>{{ row.job.stage|default:"" }}</td>
+          <td class="error">{{ row.job.error|default:""|truncatechars:160 }}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="8">No restaurants have failed an attempt yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

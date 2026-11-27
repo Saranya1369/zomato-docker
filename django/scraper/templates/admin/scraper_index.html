@@ -1,0 +1,46 @@
+{% extends "admin/base_site.html" %}
+{% block title %}All scraped data | {{ site_title }}{% endblock %}
+{% block extrastyle %}{{ block.super }}
+<style>
+  .scraper-cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin:16px 0; }
+  .scraper-card { background:#fff; border:1px solid #e4e7ec; border-radius:10px; padding:14px; }
+  .scraper-card .label { color:#667085; font-size:12px; text-transform:uppercase; letter-spacing:.04em; }
+  .scraper-card .value { font-size:26px; font-weight:650; font-variant-numeric:tabular-nums; }
+  .scraper-links { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:10px; margin-top:14px; }
+  .scraper-links a { display:block; padding:12px 14px; background:#f8f9fb; border:1px solid #e4e7ec; border-radius:8px; text-decoration:none; font-weight:600; }
+  .scraper-links a:hover { background:#eef2f6; }
+  .scraper-links .sub-link { font-weight:500; }
+</style>
+{% endblock %}
+{% block content %}
+<div id="content-main">
+  <div class="module">
+    <h2>All scraped data</h2>
+    <p class="help">Every restaurant, review, location and run collected by the scraper is available here.</p>
+    <div class="scraper-cards">
+      <div class="scraper-card"><div class="label">Restaurants</div><div class="value">{{ scraper_summary.restaurants|default:0 }}</div></div>
+      <div class="scraper-card"><div class="label">Details saved</div><div class="value">{{ scraper_summary.details_saved|default:0 }}</div></div>
+      <div class="scraper-card"><div class="label">Reviews</div><div class="value">{{ scraper_summary.reviews|default:0 }}</div></div>
+      <div class="scraper-card"><div class="label">Locations</div><div class="value">{{ scraper_summary.locations|default:0 }}</div></div>
+      <div class="scraper-card"><div class="label">Runs</div><div class="value">{{ scraper_summary.runs|default:0 }}</div></div>
+      <div class="scraper-card"><div class="label">Queued jobs</div><div class="value">{{ scraper_summary.queued_jobs|default:0 }}</div></div>
+      <div class="scraper-card"><div class="label">Failed restaurants</div><div class="value">{{ scraper_summary.failed_restaurants|default:0 }}</div></div>
+      <div class="scraper-card"><div class="label">Failed reviews</div><div class="value">{{ scraper_summary.failed_reviews|default:0 }}</div></div>
+    </div>
+  </div>
+  <div class="module">
+    <h2>Browse data</h2>
+    <div class="scraper-links">
+      <a href="{% url 'admin:scraper_restaurant_changelist' %}">Restaurants — all scraped fields</a>
+      <div>
+        <a href="{% url 'admin:scraper_review_changelist' %}">Reviews — all review text</a>
+        <a class="sub-link" href="{% url 'admin:scraper_failedrestaurant_changelist' %}">Failed restaurants — first-attempt failures</a>
+        <a class="sub-link" href="{% url 'admin:scraper_reviewsfailed_changelist' %}">Failed reviews — page-level retry status</a>
+      </div>
+      <a href="{% url 'admin:scraper_location_changelist' %}">Locations — UUID groups</a>
+      <a href="{% url 'admin:scraper_scraperun_changelist' %}">Runs — progress and errors</a>
+      <a href="{% url 'admin:scraper_scraperun_start' %}">Start a new collection</a>
+    </div>
+  </div>
+</div>
+{% endblock %}

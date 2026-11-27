@@ -1,0 +1,106 @@
+{% extends "scraper/base.html" %}
+{% block head %}{% if run.is_active %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block title %}{{ run.city|default:run.city_requested }} · Run #{{ run.pk }}{% endblock %}
+{% block content %}
+<h1>{{ run.city|default:run.city_requested }}
+  <span class="badge b-{{ run.status }}">{{ run.get_status_display }}</span>
+</h1>
+<p class="muted">Run #{{ run.pk }} · UUID <code>{{ run.run_uuid }}</code> · requested "{{ run.city_requested }}"
+  {% if run.location_id %} · Location: <a href="{% url 'home' %}?location={{ run.location_id }}"><code>{{ run.location_id }}</code></a>{% endif %}
+  · started {{ run.created_at|date:"d M Y, H:i:s" }}
+  {% if run.finished_at %} · finished {{ run.finished_at|date:"H:i:s" }}{% endif %}
+  {% if run.is_active %} · refreshing every 5s{% endif %}</p>
+
+<div style="margin-bottom:16px">
+  {% if run.is_active %}
+  <form method="post" action="{% url 'run_cancel' run.pk %}" class="inline">{% csrf_token %}<button type="submit">Stop this collection</button></form>
+  {% endif %}
+  {% if run.details_passed %}<a class="button secondary" href="{% url 'run_csv' run.pk %}">Download CSV</a>{% endif %}
+</div>
+
+{% if run.error %}<pre class="error">{{ run.error }}</pre>{% endif %}
+
+<div class="card" style="margin-bottom:12px">
+  <div style="display:flex; justify-content:space-between"><strong>Progress</strong><span>{{ run.processed_jobs }} / {{ run.processing_target }} restaurants · {{ run.percent }}%
+</span></div>
+  <div class="bar" style="margin-top:8px"><div style="width:{{ run.percent }}%"></div></div>
+</div>
+
+<div class="grid">
+  <div class="card stat"><div class="label">Restaurants found</div><div class="value">{{ run.discovered }}</div></div>
+  <div class="card stat"><div class="label">Zomato reported total</div><div class="value">{{ run.api_reported_total }}</div></div>
+  <div class="card stat"><div class="label">URLs stored for city</div><div class="value">{{ urls_stored }}</div></div>
+  <div class="card stat"><div class="label">Details passed</div><div class="value">{{ run.details_passed }}</div></div>
+  <div class="card stat"><div class="label">Details failed</div><div class="value">{{ run.details_failed }}</div></div>
+  <div class="card stat"><div class="label">Jobs failed after retries</div><div class="value">{{ run.jobs_failed }}</div></div>
+  <div class="card stat"><div class="label">Reviews saved</div><div class="value">{{ run.reviews_saved }}</div></div>
+  <div class="card stat"><div class="label">Reviews complete / none</div><div class="value">{{ run.reviews_completed }} / {{ run.reviews_no_reviews }}</div></div>
+  <div class="card stat"><div class="label">Reviews partial / failed</div><div class="value">{{ run.reviews_partial }} / {{ run.reviews_failed }}</div></div>
+</div>
+
+{% if running %}
+<details class="dropdown" open>
+  <summary>Workers right now ({{ running|length }})</summary>
+  <div class="dropdown-body flush">
+    <table>
+      <tr><th>Worker</th><th>Job</th><th>Stage</th></tr>
+      {% for job in running %}
+      <tr><td>{{ job.worker }}</td><td>{% if job.restaurant %}{{ job.restaurant }}{% else %}{{ job.get_kind_display }}{% endif %}</td><td>{{ job.stage }}</td></tr>
+      {% endfor %}
+    </table>
+  </div>
+</details>
+{% elif run.is_active %}
+<p class="muted">Waiting for a worker. If this stays for more than a few seconds, restart <code>python manage.py runserver</code>.</p>
+{% endif %}
+
+{% if failed_jobs %}
+<details class="dropdown" open>
+  <summary>Failed jobs ({{ failed_jobs|length }})</summary>
+  <div class="dropdown-body flush">
+    <table>
+      <tr><th>Job</th><th>Error</th></tr>
+      {% for job in failed_jobs %}
+      <tr><td>{% if job.restaurant %}{{ job.restaurant }}{% else %}{{ job.get_kind_display }}{% endif %}</td><td><code>{{ job.error }}</code></td></tr>
+      {% endfor %}
+    </table>
+  </div>
+</details>
+{% endif %}
+
+<details class="dropdown" open>
+  <summary>Restaurants in this run{% if jobs %} ({{ jobs|length }}){% endif %}</summary>
+  <div class="dropdown-body flush">
+    {% if jobs %}
+    <div class="scroll"><table>
+      <tr><th>Name</th><th>Zomato ID</th><th>Request ID</th><th>Job</th><th>Rating</th><th>Cuisine</th><th>Phone</th><th>Address</th><th>Hours</th><th>Reviews</th></tr>
+      {% for job in jobs %}{% with r=job.restaurant %}
+      <tr>
+        <td><a href="{% url 'restaurant_detail' r.pk %}">{{ r.restaurant_name|default:r.restaurant_url }}</a></td>
+        <td><code>{{ r.restaurant_id|default:"–" }}</code></td>
+        <td><code>{{ r.request_id|default:run.run_uuid }}</code></td>
+        <td>{% if job.status == "done" and r.has_saved_data %}
+<span class="badge b-done">success</span>{% elif job.status == "failed" %}
+<span class="badge b-failed">failed</span>{% elif job.status == "running" %}<span class="badge b-running">Running</span>{% else %}<span class="badge b-queued">Queue</span>{% endif %}</td>
+        <td>{{ r.rating|default:"–" }}</td>
+        <td>{{ r.cuisine|default:"–" }}</td>
+        <td>{{ r.mobile_number|default:"–" }}</td>
+        <td>{{ r.address|default:"–" }}{% if r.postal_code %} ({{ r.postal_code }}){% endif %}</td>
+        <td>{{ r.opening_hours|default:"–"|truncatechars:60 }}</td>
+        <td>{{ job.saved_reviews }}
+          {% if job.status == "failed" or r.review_status == "failed" %}
+          <span class="badge b-failed">failed</span>
+          {% elif job.status == "done" and r.has_saved_data %}
+          <span class="badge b-completed">completed</span>
+          {% else %}
+          <span class="badge b-in_progress">in_progress</span>
+          {% endif %}</td>
+      </tr>
+      {% endwith %}{% endfor %}
+    </table></div>
+    {% else %}
+    <p class="muted" style="padding:12px 16px;margin:0">No restaurants queued yet.</p>
+    {% endif %}
+  </div>
+</details>
+{% endblock %}

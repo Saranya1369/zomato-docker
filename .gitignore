@@ -1,0 +1,21 @@
+# Local secrets and environment files
+.env
+.env.*
+!.env.example
+**/cookies.txt
+**/slack_webhook.txt
+**/reviews_auth_failure.json
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Frontend dependencies/build output
+node_modules/
+dist/
+
+# Generated scraper diagnostics
+**/empty_page_diagnostic.json
+**/search_response_unrecognized.json

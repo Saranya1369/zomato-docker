@@ -1,0 +1,134 @@
+{% extends "scraper/base.html" %}
+{% block head %}{% if running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block title %}Queue & Workers{% endblock %}
+{% block content %}
+<h1>Queue &amp; Workers</h1>
+<p class="muted">Built-in dashboard 
+  {% if running %}Refreshing every 5s.{% endif %}</p>
+
+<div class="grid">
+  <div class="card stat"><div class="label">Queued</div><div class="value">{{ counts.queued|default:0 }}</div></div>
+  <div class="card stat"><div class="label">Running</div><div class="value">{{ counts.running|default:0 }}</div></div>
+  <div class="card stat"><div class="label">Done</div><div class="value">{{ counts.done|default:0 }}</div></div>
+  <div class="card stat"><div class="label">Failed</div><div class="value">{{ counts.failed|default:0 }}</div></div>
+  <div class="card stat"><div class="label">Cancelled</div><div class="value">{{ counts.cancelled|default:0 }}</div></div>
+  <div class="card stat"><div class="label">Active workers</div><div class="value">{{ active_workers|length }}</div></div>
+  <div class="card stat"><div class="label">Discover jobs</div><div class="value">{{ by_kind.discover|default:0 }}</div></div>
+  <div class="card stat"><div class="label">Restaurant jobs</div><div class="value">{{ by_kind.restaurant|default:0 }}</div></div>
+</div>
+
+{% if active_runs %}
+<details class="dropdown" open>
+  <summary>Active runs ({{ active_runs|length }})</summary>
+  <div class="dropdown-body flush">
+    <div class="scroll"><table>
+      <tr><th>Run</th><th>UUID</th><th>City</th><th>Status</th><th>Progress</th><th>Details ok / failed</th><th>Reviews saved</th></tr>
+      {% for run in active_runs %}
+      <tr>
+        <td><a href="{% url 'run_detail' run.pk %}">#{{ run.pk }}</a></td>
+        <td><code>{{ run.run_uuid|stringformat:"s"|truncatechars:8 }}</code></td>
+        <td>{{ run.city|default:run.city_requested }}</td>
+        <td><span class="badge b-{{ run.status }}">{{ run.get_status_display }}</span></td>
+        <td>{{ run.processed_jobs }} / {{ run.processing_target }}</td>
+        <td>{{ run.details_passed }} / {{ run.details_failed }}</td>
+        <td>{{ run.reviews_saved }}</td>
+      </tr>
+      {% endfor %}
+    </table></div>
+  </div>
+</details>
+{% endif %}
+
+<details class="dropdown" open>
+  <summary>Running jobs ({{ running|length }}){% if active_workers %} — workers: {{ active_workers|join:", " }}{% endif %}</summary>
+  <div class="dropdown-body flush">
+    {% if running %}
+    <div class="scroll"><table>
+      <tr><th>ID</th><th>Run</th><th>Kind</th><th>Worker</th><th>Stage</th><th>Restaurant</th><th>Started</th></tr>
+      {% for job in running %}
+      <tr>
+        <td>{{ job.pk }}</td>
+        <td><a href="{% url 'run_detail' job.run_id %}">#{{ job.run_id }}</a></td>
+        <td>{{ job.get_kind_display }}</td>
+        <td><code>{{ job.worker|default:"–" }}</code></td>
+        <td>{{ job.stage|default:"–" }}</td>
+        <td>{% if job.restaurant_id %}<a href="{% url 'restaurant_detail' job.restaurant_id %}">{{ job.restaurant }}</a>{% else %}–{% endif %}</td>
+        <td class="muted">{{ job.started_at|date:"H:i:s" }}</td>
+      </tr>
+      {% endfor %}
+    </table></div>
+    {% else %}
+    <p class="muted" style="padding:12px 16px;margin:0">No jobs running.</p>
+    {% endif %}
+  </div>
+</details>
+
+<details class="dropdown" {% if queued %}open{% endif %}>
+  <summary>Queued jobs (showing {{ queued|length }} of {{ queued_total }})</summary>
+  <div class="dropdown-body flush">
+    {% if queued %}
+    <div class="scroll"><table>
+      <tr><th>ID</th><th>Run</th><th>Kind</th><th>Restaurant</th><th>Created</th></tr>
+      {% for job in queued %}
+      <tr>
+        <td>{{ job.pk }}</td>
+        <td><a href="{% url 'run_detail' job.run_id %}">#{{ job.run_id }}</a></td>
+        <td>{{ job.get_kind_display }}</td>
+        <td>{% if job.restaurant_id %}<a href="{% url 'restaurant_detail' job.restaurant_id %}">{{ job.restaurant }}</a>{% else %}–{% endif %}</td>
+        <td class="muted">{{ job.created_at|date:"d M, H:i:s" }}</td>
+      </tr>
+      {% endfor %}
+    </table></div>
+    {% else %}
+    <p class="muted" style="padding:12px 16px;margin:0">No jobs queued.</p>
+    {% endif %}
+  </div>
+</details>
+
+<details class="dropdown" {% if failed %}open{% endif %}>
+  <summary>Failed jobs (latest {{ failed|length }})</summary>
+  <div class="dropdown-body flush">
+    {% if failed %}
+    <div class="scroll"><table>
+      <tr><th>ID</th><th>Run</th><th>Kind</th><th>Worker</th><th>Restaurant</th><th>Error</th><th>Finished</th></tr>
+      {% for job in failed %}
+      <tr>
+        <td>{{ job.pk }}</td>
+        <td><a href="{% url 'run_detail' job.run_id %}">#{{ job.run_id }}</a></td>
+        <td>{{ job.get_kind_display }}</td>
+        <td><code>{{ job.worker|default:"–" }}</code></td>
+        <td>{% if job.restaurant_id %}<a href="{% url 'restaurant_detail' job.restaurant_id %}">{{ job.restaurant }}</a>{% else %}–{% endif %}</td>
+        <td><code>{{ job.error|truncatechars:160 }}</code></td>
+        <td class="muted">{{ job.finished_at|date:"d M, H:i:s" }}</td>
+      </tr>
+      {% endfor %}
+    </table></div>
+    {% else %}
+    <p class="muted" style="padding:12px 16px;margin:0">No failed jobs.</p>
+    {% endif %}
+  </div>
+</details>
+
+<details class="dropdown">
+  <summary>Recently completed jobs ({{ recent_done|length }})</summary>
+  <div class="dropdown-body flush">
+    {% if recent_done %}
+    <div class="scroll"><table>
+      <tr><th>ID</th><th>Run</th><th>Kind</th><th>Worker</th><th>Restaurant</th><th>Finished</th></tr>
+      {% for job in recent_done %}
+      <tr>
+        <td>{{ job.pk }}</td>
+        <td><a href="{% url 'run_detail' job.run_id %}">#{{ job.run_id }}</a></td>
+        <td>{{ job.get_kind_display }}</td>
+        <td><code>{{ job.worker|default:"–" }}</code></td>
+        <td>{% if job.restaurant_id %}<a href="{% url 'restaurant_detail' job.restaurant_id %}">{{ job.restaurant }}</a>{% else %}–{% endif %}</td>
+        <td class="muted">{{ job.finished_at|date:"d M, H:i:s" }}</td>
+      </tr>
+      {% endfor %}
+    </table></div>
+    {% else %}
+    <p class="muted" style="padding:12px 16px;margin:0">No completed jobs yet.</p>
+    {% endif %}
+  </div>
+</details>
+{% endblock %}

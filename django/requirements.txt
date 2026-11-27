@@ -1,0 +1,9 @@
+Django>=5.2,<6.0
+psycopg[binary]>=3.2
+requests>=2.31
+django-rq>=3.0,<4.0
+rq>=2.0,<3.0
+redis>=5.0,<7.0
+google-auth==2.63.1
+python-dotenv==1.2.4
+requests==2.34.2
