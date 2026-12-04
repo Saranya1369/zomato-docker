@@ -29,9 +29,9 @@ DEFAULT_DB_HOST = '/var/run/postgresql' if Path('/var/run/postgresql').exists() 
 SECRET_KEY = os.getenv('DJANGO_SECRET_KEY') or get_random_secret_key()
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
+DEBUG = os.getenv('DEBUG', 'true').lower() in {'1', 'true', 'yes'}
 
-ALLOWED_HOSTS = []
+ALLOWED_HOSTS = [host.strip() for host in os.getenv('ALLOWED_HOSTS', 'localhost,127.0.0.1').split(',') if host.strip()]
 
 
 # Application definition
@@ -139,6 +139,7 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/6.1/howto/static-files/
 
 STATIC_URL = 'static/'
+STATIC_ROOT = BASE_DIR / 'staticfiles'
 
 
 # Email
@@ -207,6 +208,13 @@ GOOGLE_ALLOWED_EMAILS = {
 
 CSRF_TRUSTED_ORIGINS = [
     "http://localhost:5173",
+    *[
+        origin.strip()
+        for origin in os.getenv(
+            "CSRF_TRUSTED_ORIGINS", "http://localhost:8080"
+        ).split(",")
+        if origin.strip()
+    ],
 ]
 
 SESSION_COOKIE_HTTPONLY = True

@@ -1,5 +1,54 @@
 # Zomato Scraper — Django REST Framework Edition
 
+## Run with Docker (7 containers)
+
+Docker Compose starts seven containers: PostgreSQL, Redis, the Django API,
+a Celery worker, Celery Beat, one scraper-worker container running three worker
+processes, and the built React dashboard behind Nginx. The dashboard and API are
+available together at <http://localhost:8080>.
+Each app's Dockerfile and build exclusions live alongside its source in
+`django/`, `workers/`, and `react/`; the root `docker-compose.yml` coordinates
+the full stack.
+
+1. Install Docker Engine with the Compose plugin.
+2. From the project root, create a root `.env` to configure Google sign-in (the
+   same client ID is used by the React app and Django API):
+
+   ```dotenv
+   GOOGLE_CLIENT_ID=your-google-oauth-client-id.apps.googleusercontent.com
+   GOOGLE_ALLOWED_EMAILS=saranya.vuyyuri@gamyam.co
+   ```
+
+   Create an OAuth 2.0 Client ID of type **Web application** in Google Cloud
+   Console. Add `http://localhost:8080` under **Authorized JavaScript origins**.
+   For persistent/non-local deployment also set `POSTGRES_PASSWORD` and
+   `DJANGO_SECRET_KEY`. The defaults are intended only for local development.
+   Configure `SLACK_WEBHOOK_URL` if desired.
+3. Build and start all seven services:
+
+   ```bash
+   docker compose up --build -d
+   docker compose ps
+   ```
+
+   The API container applies database migrations and collects static files on
+   startup. Open <http://localhost:8080>. Django admin is at
+   <http://localhost:8080/admin/>; create an administrator with:
+
+   ```bash
+   docker compose exec backend python manage.py createsuperuser
+   ```
+
+   To follow logs, run `docker compose logs -f`. Stop with
+   `docker compose down`; persistent PostgreSQL data remains in the named
+   `postgres_data` volume. `docker compose down -v` also deletes that data.
+
+Celery Beat and the Django backend/dispatcher Celery worker run as separate
+services. The scraper-worker container runs with concurrency 3, so it processes
+up to three scraping tasks at once. Configure authorized
+scraper session credentials in `workers/cookies.txt` before using real Zomato
+scraping; that private file is excluded from the Docker build context.
+
 This working copy is located at `/home/saranya1369/Documents/zomato-rest`.
 The original project is at `/home/saranya1369/Documents/zomato`; its verified
 file backup is at `/home/saranya1369/Documents/zomato-backup-2026-11-28`.

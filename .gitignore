@@ -21,3 +21,7 @@ dist/
 # Generated scraper diagnostics
 **/empty_page_diagnostic.json
 **/search_response_unrecognized.json
+.env
+**/.env
+**/.env.*
+!**/.env.example
