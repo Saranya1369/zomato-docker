@@ -53,8 +53,8 @@ def initial_search_context(session, city):
     response.raise_for_status()
     session.headers["referer"] = page_url
 
-    search_id, total, postback, search_metadata, location = (
-        extract_search_context_from_html(response.text)
+    search_id, total, postback, search_metadata, location, cards = (
+        extract_search_context_from_html(response.text, include_cards=True)
     )
     if not search_id:
         with open("city_restaurants_page.html", "w", encoding="utf-8") as handle:
@@ -148,16 +148,22 @@ def initial_search_context(session, city):
         "search_id": search_id,
         "search_metadata": search_metadata,
         "location": location,
+        "initial_cards": cards,
     }
 
 
-def extract_search_context_from_html(body):
+def extract_search_context_from_html(body, include_cards=False):
+    """Read pagination and, optionally, the results already served in HTML."""
+    def result(search_id=None, total=0, postback=None, metadata=None, location=None, cards=None):
+        context = (search_id, total, postback or {}, metadata or {}, location or {})
+        return (*context, cards or []) if include_cards else context
+
     match = re.search(
         r'window\.__PRELOADED_STATE__\s*=\s*JSON\.parse\(("(?:\\.|[^"\\])*")\)',
         body,
     )
     if not match:
-        return None, 0, {}, {}, {}
+        return result()
 
     try:
         state = json.loads(json.loads(match.group(1)))
@@ -166,11 +172,14 @@ def extract_search_context_from_html(body):
         page_url = current_page.get("pageUrl")
         page = pages.get("search", {}).get(page_url, {})
         sections = page.get("sections", {})
+        cards = sections.get("SECTION_SEARCH_RESULT", [])
+        if not isinstance(cards, list):
+            cards = []
         section = sections.get("SECTION_SEARCH_META_INFO", {})
         metadata = section.get("searchMetaData", {})
         location = state.get("location", {}).get("currentLocation", {})
         if not isinstance(metadata, dict):
-            return None, 0, {}, {}, {}
+            return result()
         if not isinstance(location, dict):
             location = {}
 
@@ -181,11 +190,9 @@ def extract_search_context_from_html(body):
             or previous.get("PreviousSearchId")
         )
         total = int(metadata.get("totalResults") or 0)
-        if not search_id:
-            return None, total, postback, metadata, location
-        return search_id, total, postback, metadata, location
+        return result(search_id, total, postback, metadata, location, cards)
     except (AttributeError, TypeError, ValueError, json.JSONDecodeError):
-        return None, 0, {}, {}, {}
+        return result()
 
 
 def make_filters(search_id, page, offset, shown, total, search_metadata=None):
@@ -346,6 +353,8 @@ def search_cards(data):
 
 
 def card_to_restaurant(card, city_name):
+    if not isinstance(card, dict) or card.get("type") not in (None, "restaurant"):
+        return None
     info = card.get("info") if isinstance(card, dict) else {}
     info = info if isinstance(info, dict) else {}
     action = card.get("cardAction") or {}
@@ -413,7 +422,7 @@ def discover_restaurants(
     session, city, search_id,
     start_page, start_offset, start_shown, start_total,
     search_metadata=None, url_collection=None, stop_check=None, progress_callback=None,
-    on_new_restaurant=None,
+    on_new_restaurant=None, initial_cards=None,
 ):
     log("\n[3/5] Discovering restaurants with sequential pagination...")
     discovered = {}
@@ -425,6 +434,44 @@ def discover_restaurants(
     shown = int(start_shown)
     total = int(start_total or 0)
     has_more = True
+
+    def collect_cards(cards):
+        ids = []
+        added = 0
+        for card in cards:
+            if stop_check and stop_check():
+                break
+            item = card_to_restaurant(card, city["city_name"])
+            if not item:
+                continue
+            key = item["restaurant_id"] or item["restaurant_url"]
+            ids.append(key)
+            if key not in discovered:
+                discovered[key] = item
+                added += 1
+                if on_new_restaurant:
+                    on_new_restaurant(item)
+            if url_collection is not None and item.get("restaurant_url"):
+                url_collection.update_one(
+                    {"restaurant_url": item["restaurant_url"]},
+                    {"$set": {
+                        "restaurant_url": item["restaurant_url"],
+                        "restaurant_id": item.get("restaurant_id", ""),
+                        "restaurant_name": item.get("restaurant_name", ""),
+                        "city": city["city_name"],
+                    }},
+                    upsert=True,
+                )
+        return ids, added
+
+    # The HTML cursor is already past these results (e.g. offset 9).
+    # Save them through the same callback/deduplication path before any POST.
+    if initial_cards is not None:
+        _, added = collect_cards(initial_cards)
+        log(f"Initial city page: {added} unique restaurants; next offset={offset}; total={total}")
+        if progress_callback:
+            progress_callback(len(discovered), total, page)
+        has_more = bool((search_metadata or {}).get("hasMore", True))
 
     while has_more:
         if stop_check and stop_check():
@@ -453,6 +500,9 @@ def discover_restaurants(
         )
 
         if not cards:
+            if discovered and meta.get("hasMore") is False:
+                log(f"Page {page}: end of results; {len(discovered)} unique restaurants retained.")
+                break
             with open("search_response_unrecognized.json", "w", encoding="utf-8") as handle:
                 json.dump(data, handle, ensure_ascii=False, indent=2)
             if pages_done == 0:
@@ -478,30 +528,7 @@ def discover_restaurants(
                 }, f, indent=2, ensure_ascii=False)
             break
 
-        ids = []
-        added = 0
-        for card in cards:
-            item = card_to_restaurant(card, city["city_name"])
-            if not item:
-                continue
-            key = item["restaurant_id"] or item["restaurant_url"]
-            ids.append(key)
-            if key not in discovered:
-                discovered[key] = item
-                added += 1
-                if on_new_restaurant:
-                    on_new_restaurant(item)
-            if url_collection is not None and item.get("restaurant_url"):
-                url_collection.update_one(
-                    {"restaurant_url": item["restaurant_url"]},
-                    {"$set": {
-                        "restaurant_url": item["restaurant_url"],
-                        "restaurant_id": item.get("restaurant_id", ""),
-                        "restaurant_name": item.get("restaurant_name", ""),
-                        "city": city["city_name"],
-                    }},
-                    upsert=True,
-                )
+        ids, added = collect_cards(cards)
 
         signature = tuple(ids)
         if signature in previous_signatures:

@@ -1,5 +1,5 @@
 {% extends "scraper/base.html" %}
-{% block head %}{% if running %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block head %}{% if running or counts.pending or counts.queued %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
 {% block title %}Queue & Workers{% endblock %}
 {% block content %}
 <h1>Queue &amp; Workers</h1>
@@ -7,11 +7,11 @@
   {% if running %}Refreshing every 5s.{% endif %}</p>
 
 <div class="grid">
+  <div class="card stat"><div class="label">Pending dispatch</div><div class="value">{{ counts.pending|default:0 }}</div></div>
   <div class="card stat"><div class="label">Queued</div><div class="value">{{ counts.queued|default:0 }}</div></div>
   <div class="card stat"><div class="label">Running</div><div class="value">{{ counts.running|default:0 }}</div></div>
   <div class="card stat"><div class="label">Done</div><div class="value">{{ counts.done|default:0 }}</div></div>
   <div class="card stat"><div class="label">Failed</div><div class="value">{{ counts.failed|default:0 }}</div></div>
-  <div class="card stat"><div class="label">Cancelled</div><div class="value">{{ counts.cancelled|default:0 }}</div></div>
   <div class="card stat"><div class="label">Active workers</div><div class="value">{{ active_workers|length }}</div></div>
   <div class="card stat"><div class="label">Discover jobs</div><div class="value">{{ by_kind.discover|default:0 }}</div></div>
   <div class="card stat"><div class="label">Restaurant jobs</div><div class="value">{{ by_kind.restaurant|default:0 }}</div></div>

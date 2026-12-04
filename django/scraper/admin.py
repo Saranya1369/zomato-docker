@@ -19,22 +19,18 @@ def failed_restaurant_status(job):
     if job.status == Job.CANCELLED:
         return "cancelled"
     if job.status == Job.DONE and attempts:
-        return f"success in {min(attempts, 3)}"
-    return "retrying"
+        return "resolved"
+    return job.status
 
 
 def failed_restaurant_rows():
     jobs = (
-        FailedRestaurant.objects.filter(kind=Job.RESTAURANT, attempts__gte=1)
+        FailedRestaurant.objects.filter(kind=Job.RESTAURANT, status=Job.FAILED)
         .select_related("restaurant", "run")
         .order_by("restaurant_id", "-created_at")
     )
-    seen = set()
     rows = []
     for job in jobs:
-        if job.restaurant_id in seen:
-            continue
-        seen.add(job.restaurant_id)
         status = failed_restaurant_status(job)
         rows.append({
             "job": job,
@@ -64,15 +60,35 @@ class JobInline(admin.TabularInline):
     list_per_page = 100
 
 
+class FailedJobStatusFilter(admin.SimpleListFilter):
+    title = "status"
+    parameter_name = "failure_status"
+
+    def lookups(self, request, model_admin):
+        return [("all", "All (including resolved)"), *[
+            choice for choice in Job.STATUS_CHOICES if choice[0] != Job.CANCELLED
+        ]]
+
+    def queryset(self, request, queryset):
+        status = self.value() or Job.FAILED
+        return queryset if status == "all" else queryset.filter(status=status)
+
+    def choices(self, changelist):
+        for index, choice in enumerate(super().choices(changelist)):
+            if index == 0:
+                choice["display"] = "Failed (default)"
+            yield choice
+
+
 @admin.register(FailedRestaurant)
 class FailedRestaurantAdmin(admin.ModelAdmin):
-    list_display = ["restaurant_name", "restaurant_uuid", "request_id", "zomato_id", "city", "review_status", "job_status",
+    list_display = ["job_pointer_id", "restaurant_name", "restaurant_uuid", "request_id", "zomato_id", "city", "review_status", "job_status",
                     "attempts", "retry_at", "stage", "worker", "error_preview", "created_at"]
-    list_filter = ["status", "attempts", "created_at"]
+    list_filter = [FailedJobStatusFilter, "attempts", "created_at"]
     search_fields = ["restaurant__restaurant_name", "restaurant__restaurant_url",
                      "restaurant__restaurant_id", "restaurant__restaurant_uuid",
-                     "restaurant__request_id", "error"]
-    readonly_fields = ["id", "run", "restaurant", "restaurant_uuid", "request_id", "kind", "payload", "status", "attempts",
+                     "run__run_uuid", "error"]
+    readonly_fields = ["id", "job_pointer_id", "run", "restaurant", "restaurant_uuid", "request_id", "kind", "payload", "status", "attempts",
                        "retry_at", "stage", "worker", "error", "created_at", "started_at",
                        "finished_at"]
     list_per_page = 100
@@ -87,14 +103,18 @@ class FailedRestaurantAdmin(admin.ModelAdmin):
     def get_queryset(self, request):
         qs = super().get_queryset(request)
         return (
-            qs.filter(kind=Job.RESTAURANT, attempts__gte=1)
+            qs.filter(kind=Job.RESTAURANT)
             .exclude(restaurant__isnull=True)
+            .exclude(status=Job.CANCELLED)
             .order_by("restaurant_id", "-created_at")
-            .distinct("restaurant_id")
         )
 
     def get_ordering(self, request):
         return ("restaurant_id", "-created_at")
+
+    @admin.display(description="job_ptr_id", ordering="job_ptr_id")
+    def job_pointer_id(self, obj):
+        return obj.job_ptr_id
 
     @admin.display(description="Restaurant")
     def restaurant_name(self, obj):
@@ -106,7 +126,7 @@ class FailedRestaurantAdmin(admin.ModelAdmin):
 
     @admin.display(description="Request ID")
     def request_id(self, obj):
-        return obj.restaurant.request_id
+        return obj.run.run_uuid
 
     @admin.display(description="Zomato ID")
     def zomato_id(self, obj):
@@ -131,12 +151,11 @@ class FailedRestaurantAdmin(admin.ModelAdmin):
 
 @admin.register(ReviewsFailed)
 class ReviewsFailedAdmin(admin.ModelAdmin):
-    list_display = ["restaurant_uuid", "page_number", "retry_count", "status",
+    list_display = ["job", "restaurant_uuid", "page_number", "retry_count", "status",
                     "error_preview", "created_at", "updated_at"]
     list_filter = ["status", "page_number", "created_at"]
     search_fields = ["restaurant_uuid", "error_message"]
-    exclude = ["job"]
-    readonly_fields = ["restaurant_uuid", "page_number", "retry_count", "status",
+    readonly_fields = ["job", "restaurant_uuid", "page_number", "retry_count", "status",
                        "error_message", "created_at", "updated_at"]
     list_per_page = 100
     ordering = ["-created_at"]
@@ -165,8 +184,7 @@ def scraper_admin_context(request):
         "runs": ScrapeRun.objects.count(),
         "queued_jobs": Job.objects.filter(status=Job.QUEUED).count(),
         "failed_restaurants": (
-            FailedRestaurant.objects.filter(kind=Job.RESTAURANT, attempts__gte=1)
-            .values("restaurant_id").distinct().count()
+            FailedRestaurant.objects.filter(kind=Job.RESTAURANT, status=Job.FAILED).count()
         ),
         "failed_reviews": ReviewsFailed.objects.filter(status=ReviewsFailed.FAILED).count(),
     }

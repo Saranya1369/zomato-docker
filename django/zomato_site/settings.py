@@ -12,6 +12,7 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 
 import os
 from pathlib import Path
+from urllib.parse import quote
 from dotenv import load_dotenv
 from django.core.management.utils import get_random_secret_key
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -42,7 +43,7 @@ INSTALLED_APPS = [
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
-    'django_rq',
+    'rest_framework',
     'scraper',
     'accounts',
 ]
@@ -58,6 +59,17 @@ MIDDLEWARE = [
 ]
 
 ROOT_URLCONF = 'zomato_site.urls'
+
+REST_FRAMEWORK = {
+    'DEFAULT_AUTHENTICATION_CLASSES': [
+        'rest_framework.authentication.SessionAuthentication',
+    ],
+    'DEFAULT_PERMISSION_CLASSES': ['rest_framework.permissions.AllowAny'],
+    'DEFAULT_RENDERER_CLASSES': [
+        'rest_framework.renderers.JSONRenderer',
+        'rest_framework.renderers.BrowsableAPIRenderer',
+    ],
+}
 
 TEMPLATES = [
     {
@@ -141,21 +153,38 @@ MAILERS = {
 
 # Slack (incoming webhook). Leave the URL empty to disable notifications.
 # The URL can also be kept in a gitignored scraper/slack_webhook.txt file.
+SLACK_WEBHOOK_URL = os.getenv("SLACK_WEBHOOK_URL", "")
+SLACK_WEBHOOK_TIMEOUT = float(os.getenv("SLACK_WEBHOOK_TIMEOUT", "5"))
+_SLACK_WEBHOOK_FILE = BASE_DIR / "scraper" / "slack_webhook.txt"
+if not SLACK_WEBHOOK_URL and _SLACK_WEBHOOK_FILE.exists():
+    SLACK_WEBHOOK_URL = _SLACK_WEBHOOK_FILE.read_text().strip()
 
 
-# Jobs stay in Postgres; Redis/RQ dispatches them to `../workers/run_worker.sh`.
-RQ_ENQUEUE = True
+# Jobs stay in Postgres; Celery dispatches them through Redis to the worker.
+CELERY_ENQUEUE = True
 REDIS_HOST = os.getenv('REDIS_HOST', 'localhost')
 REDIS_PORT = int(os.getenv('REDIS_PORT', '6379'))
 REDIS_DB = int(os.getenv('REDIS_DB', '0'))
 REDIS_PASSWORD = os.getenv('REDIS_PASSWORD', '')
-RQ_QUEUES = {
-    'default': {
-        'HOST': REDIS_HOST,
-        'PORT': REDIS_PORT,
-        'DB': REDIS_DB,
-        'PASSWORD': REDIS_PASSWORD,
-        'DEFAULT_TIMEOUT': 3600,
+REDIS_URL = os.getenv('REDIS_URL',
+    f"redis://:{quote(REDIS_PASSWORD, safe='')}@{REDIS_HOST}:{REDIS_PORT}/{REDIS_DB}"
+    if REDIS_PASSWORD else f'redis://{REDIS_HOST}:{REDIS_PORT}/{REDIS_DB}')
+CELERY_BROKER_URL = os.getenv('CELERY_BROKER_URL', REDIS_URL)
+CELERY_TASK_DEFAULT_QUEUE = os.getenv('CELERY_QUEUE', 'scraping')
+CELERY_TASK_SERIALIZER = 'json'
+CELERY_ACCEPT_CONTENT = ['json']
+CELERY_TASK_IGNORE_RESULT = True
+CELERY_BROKER_TRANSPORT_OPTIONS = {'visibility_timeout': 7200}
+# Queue for Django-side tasks (run completion); worker only consumes scraping.
+CELERY_BACKEND_QUEUE = os.getenv('CELERY_BACKEND_QUEUE', 'backend')
+CELERY_DISPATCHER_QUEUE = os.getenv('CELERY_DISPATCHER_QUEUE', 'dispatcher')
+# Backend Celery Beat dispatches pending restaurant jobs into the scraping queue.
+CELERY_BEAT_SCHEDULE = {
+    "dispatch-restaurant-jobs": {
+        "task": "scraper.tasks.dispatch_restaurant_jobs",
+        "schedule": 5.0,
+        "kwargs": {"batch_size": 10},
+        "options": {"queue": CELERY_DISPATCHER_QUEUE, "expires": 5},
     }
 }
 

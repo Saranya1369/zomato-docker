@@ -193,7 +193,7 @@ def create_session():
 def refresh_session_cookies(session):
     """Reload cookies.txt into the existing Requests session after a 401/403.
 
-    Never prompt for input here: embedded RQ workers run in background threads
+    Never prompt for input here: Celery workers run as background processes
     inside runserver, where a prompt would block the whole worker forever.
     """
     log("Zomato rejected the session (HTTP 401/403); reloading cookies.txt and retrying once.")

@@ -11,6 +11,8 @@ from django.test import TestCase
 from django.urls import reverse
 
 from .. import services
+from scraper import notifications as scraper_notifications
+from scraper import tasks as scraper_tasks
 from ..models import FailedRestaurant, Job, Location, Restaurant, Review, ScrapeRun
 
 
@@ -27,12 +29,12 @@ with mock.patch.object(sys, "path", [worker_path, *sys.path]):
     from worker import zomato_location
     from worker import zomato_discovery
     from worker import zomato_reviews
-    from worker import notifications as worker_notifications
     from worker import repository
     from worker.services import discovery_service
     from worker.services import review_service
     from worker.services import run_service
     from worker import queue as worker_queue
+    from worker import db as worker_db
 
 
 class WorkerDatabaseMixin:
@@ -58,6 +60,7 @@ class WorkerDatabaseMixin:
             return result
 
         modules = (
+            worker_db,
             worker_services,
             repository,
             discovery_service,
@@ -77,12 +80,14 @@ class WorkerDatabaseMixin:
             ])
 
         patches.extend([
+            mock.patch.object(worker_queue.app, "send_task"),
+            mock.patch.object(scraper_tasks.app, "send_task"),
             mock.patch.object(worker_queue, "enqueue_job_id"),
             mock.patch.object(worker_queue, "enqueue_failed_review_page"),
-            mock.patch.object(run_service, "notify_run_completed"),
+            mock.patch.object(services, "notify_run_completed"),
             mock.patch.object(worker_services, "JOB_RETRY_DELAY", 0),
             mock.patch.object(services, "enqueue_job"),
-            mock.patch.object(services, "cancel_rq_job"),
+            mock.patch.object(services, "cancel_celery_job"),
         ])
 
         for patch in patches:
@@ -259,7 +264,7 @@ class QueueTests(WorkerDatabaseMixin, TestCase):
         restaurant.review_status = "complete"
         self.assertEqual(restaurant.display_review_status, "completed")
 
-    def test_failed_job_is_retried_three_times_then_stays_failed(self):
+    def test_failed_job_stays_failed_without_automatic_retry(self):
         attempts = []
 
         def always_fails(*args, **kwargs):
@@ -271,15 +276,15 @@ class QueueTests(WorkerDatabaseMixin, TestCase):
             with mock.patch.object(worker_services.client, "extract_reviews", side_effect=always_fails):
                 drain_queue()
 
-        self.assertEqual(len(attempts), 4)
+        self.assertEqual(len(attempts), 1)
         job = run.jobs.get(kind=Job.RESTAURANT)
-        self.assertEqual(job.attempts, 4)
+        self.assertEqual(job.attempts, 1)
         self.assertEqual(job.status, Job.FAILED)
         run.refresh_from_db()
         self.assertEqual(run.jobs_failed, 1)
         self.assertEqual(run.status, ScrapeRun.COMPLETED)
 
-    def test_job_without_saved_data_is_retried_then_failed(self):
+    def test_job_without_saved_data_waits_for_manual_retry(self):
         run = services.start_run("Testville")
         with FakeZomato(restaurants=1):
             with mock.patch.object(
@@ -292,7 +297,7 @@ class QueueTests(WorkerDatabaseMixin, TestCase):
 
         job = run.jobs.get(kind=Job.RESTAURANT)
         self.assertEqual(job.status, Job.FAILED)
-        self.assertEqual(job.attempts, 4)
+        self.assertEqual(job.attempts, 1)
         self.assertIn("No usable details", job.error)
 
     def test_reviews_without_text_are_saved_as_no_text_and_counted(self):
@@ -316,7 +321,7 @@ class QueueTests(WorkerDatabaseMixin, TestCase):
         self.assertEqual(run.reviews_completed, 1)
 
 
-    def test_retry_waits_configured_delay_before_requeueing(self):
+    def test_restaurant_failure_is_not_scheduled_for_later(self):
         with mock.patch.object(worker_services, "JOB_RETRY_DELAY", 600):
             run = services.start_run("Testville")
 
@@ -327,6 +332,7 @@ class QueueTests(WorkerDatabaseMixin, TestCase):
                 )
 
                 job = run.jobs.get(kind=Job.RESTAURANT)
+                scraper_tasks.dispatch_pending_restaurants()
 
                 with mock.patch.object(
                     worker_services.client,
@@ -339,13 +345,10 @@ class QueueTests(WorkerDatabaseMixin, TestCase):
 
             job.refresh_from_db()
 
-            self.assertEqual(job.status, Job.QUEUED)
+            self.assertEqual(job.status, Job.FAILED)
             self.assertEqual(job.attempts, 1)
-            self.assertIsNotNone(job.retry_at)
-
-            worker_queue.enqueue_job_id.assert_called_with(
-                job.pk, delay=600
-            )
+            self.assertIsNone(job.retry_at)
+            self.assertNotIn(mock.call(job.pk, delay=600), worker_queue.enqueue_job_id.call_args_list)
 
             self.assertFalse(
                 worker_services.execute_db_job(
@@ -355,7 +358,7 @@ class QueueTests(WorkerDatabaseMixin, TestCase):
 
             job.refresh_from_db()
             self.assertEqual(job.attempts, 1)
-            self.assertEqual(job.status, Job.QUEUED)
+            self.assertEqual(job.status, Job.FAILED)
 
     def test_review_auth_failure_marks_job_failed(self):
         run = services.start_run("Testville")
@@ -409,6 +412,7 @@ class QueueTests(WorkerDatabaseMixin, TestCase):
 def drain_worker_queue():
     """Execute queued PostgreSQL jobs through the standalone worker."""
     for _ in range(1000):
+        scraper_tasks.dispatch_pending_restaurants()
         job = Job.objects.filter(
             status=Job.QUEUED
         ).order_by("id").first()
@@ -419,11 +423,32 @@ def drain_worker_queue():
         worker_services.execute_db_job(
             job.pk, worker_name="test-worker"
         )
+        services.finish_run_if_done(job.run_id)
 
     raise AssertionError("Worker queue did not drain")
 
 
 class PipelineTests(WorkerDatabaseMixin, TestCase):
+    def test_initial_html_restaurants_use_existing_pending_job_callback(self):
+        initial_cards = [{
+            "type": "restaurant", "info": {"resId": n, "name": f"Initial {n}"},
+            "cardAction": {"clickUrl": f"/testville/initial-{n}/info"},
+        } for n in range(1, 10)]
+        state = {**SEARCH_STATE, "offset": 9, "shown": 9, "total": 9,
+                 "initial_cards": initial_cards, "search_metadata": {"hasMore": False}}
+        run = services.start_run("Testville")
+        with FakeZomato(), \
+                mock.patch.object(worker_services.client, "initial_search_context", return_value=state), \
+                mock.patch.object(worker_services.client, "discover_restaurants", side_effect=zomato_discovery.discover_restaurants), \
+                mock.patch.object(zomato_discovery, "request_json") as request:
+            self.assertTrue(worker_services.execute_db_job(run.jobs.get(kind=Job.DISCOVER).pk))
+        request.assert_not_called()
+        self.assertEqual(run.jobs.filter(kind=Job.RESTAURANT, status=Job.PENDING).count(), 9)
+        self.assertEqual(Restaurant.objects.count(), 9)
+        run.refresh_from_db()
+        self.assertEqual((run.discovered, run.processing_target, run.status), (9, 9, ScrapeRun.PROCESSING))
+        worker_queue.enqueue_job_id.assert_not_called()
+
     def test_full_run_saves_restaurants_reviews_and_completes(self):
         run = services.start_run("Testville")
         with FakeZomato(backend=worker_services, restaurants=3):
@@ -450,7 +475,7 @@ class PipelineTests(WorkerDatabaseMixin, TestCase):
         self.assertEqual(run.status, ScrapeRun.COMPLETED)
         self.assertEqual(Restaurant.objects.filter(details_saved=True).count(), 5)
 
-    def test_discovery_enqueues_each_restaurant_immediately(self):
+    def test_discovery_saves_each_restaurant_without_publishing(self):
         items = [card(n) for n in range(1, 4)]
         observed = []
         enqueued = []
@@ -482,8 +507,8 @@ class PipelineTests(WorkerDatabaseMixin, TestCase):
             )
 
         run.refresh_from_db()
-        self.assertEqual(observed, [(1, 1), (2, 2), (3, 3)])
-        self.assertEqual(Job.objects.filter(kind=Job.RESTAURANT, status=Job.QUEUED).count(), 3)
+        self.assertEqual(observed, [(1, 0), (2, 0), (3, 0)])
+        self.assertEqual(Job.objects.filter(kind=Job.RESTAURANT, status=Job.PENDING).count(), 3)
         self.assertEqual((run.discovered, run.processing_target, run.status), (3, 3, ScrapeRun.PROCESSING))
 
     def test_finish_run_waits_for_active_discovery_job(self):
@@ -503,12 +528,12 @@ class PipelineTests(WorkerDatabaseMixin, TestCase):
             status=ScrapeRun.PROCESSING, processing_target=1, jobs_done=1
         )
 
-        run_service.finish_run_if_done(run.pk)
+        services.finish_run_if_done(run.pk)
         run.refresh_from_db()
         self.assertEqual(run.status, ScrapeRun.PROCESSING)
 
         Job.objects.filter(pk=discover.pk).update(status=Job.DONE)
-        run_service.finish_run_if_done(run.pk)
+        services.finish_run_if_done(run.pk)
         run.refresh_from_db()
         self.assertEqual(run.status, ScrapeRun.COMPLETED)
 
@@ -827,7 +852,7 @@ class PartialProgressTests(WorkerDatabaseMixin, TestCase):
         job = run.jobs.get(kind=Job.RESTAURANT)
         self.assertEqual(job.status, Job.FAILED)
         self.assertEqual(job.error, "ValueError: bad payload")
-        self.assertEqual(job.attempts, 4)
+        self.assertEqual(job.attempts, 1)
         self.assertEqual(Restaurant.objects.get().review_status, "failed")
 
 
@@ -1302,21 +1327,8 @@ class DiscoveryParsingTests(TestCase):
         self.assertEqual(item["reviews_count"], "0")
 
 
-class SlackNotificationTests(WorkerDatabaseMixin, TestCase):
+class SlackNotificationTests(TestCase):
     WEBHOOK = "https://hooks.slack.com/services/test"
-
-    def setUp(self):
-        super().setUp()
-
-        # Restore the actual notification function for Slack tests.
-        patch = mock.patch.object(
-            run_service,
-            "notify_run_completed",
-            worker_notifications.notify_run_completed,
-        )
-        patch.start()
-        self.addCleanup(patch.stop)
-
 
     def processing_run(self):
         return ScrapeRun.objects.create(
@@ -1325,11 +1337,11 @@ class SlackNotificationTests(WorkerDatabaseMixin, TestCase):
             reviews_saved=10, reviews_completed=2, reviews_no_reviews=1, reviews_partial=1,
         )
 
-    @mock.patch.object(worker_notifications, "SLACK_WEBHOOK_URL", WEBHOOK)
+    @mock.patch.object(scraper_notifications, "SLACK_WEBHOOK_URL", WEBHOOK)
     def test_completion_posts_slack_notification(self):
         run = self.processing_run()
-        with mock.patch("worker.notifications.requests.post") as post:
-            run_service.finish_run_if_done(run.pk)
+        with mock.patch("scraper.notifications.requests.post") as post:
+            services.finish_run_if_done(run.pk)
         post.assert_called_once()
         args, kwargs = post.call_args
         self.assertEqual(args[0], self.WEBHOOK)
@@ -1341,30 +1353,30 @@ class SlackNotificationTests(WorkerDatabaseMixin, TestCase):
         run.refresh_from_db()
         self.assertEqual(run.status, ScrapeRun.COMPLETED)
 
-    @mock.patch.object(worker_notifications, "SLACK_WEBHOOK_URL", WEBHOOK)
+    @mock.patch.object(scraper_notifications, "SLACK_WEBHOOK_URL", WEBHOOK)
     def test_repeated_completion_check_does_not_notify_twice(self):
         run = self.processing_run()
-        with mock.patch("worker.notifications.requests.post") as post:
-            run_service.finish_run_if_done(run.pk)
-            run_service.finish_run_if_done(run.pk)
+        with mock.patch("scraper.notifications.requests.post") as post:
+            services.finish_run_if_done(run.pk)
+            services.finish_run_if_done(run.pk)
         post.assert_called_once()
 
-    @mock.patch.object(worker_notifications, "SLACK_WEBHOOK_URL", "")
+    @mock.patch.object(scraper_notifications, "SLACK_WEBHOOK_URL", "")
     def test_missing_webhook_skips_notification(self):
         run = self.processing_run()
-        with mock.patch("worker.notifications.requests.post") as post:
-            run_service.finish_run_if_done(run.pk)
+        with mock.patch("scraper.notifications.requests.post") as post:
+            services.finish_run_if_done(run.pk)
         post.assert_not_called()
         run.refresh_from_db()
         self.assertEqual(run.status, ScrapeRun.COMPLETED)
 
-    @mock.patch.object(worker_notifications, "SLACK_WEBHOOK_URL", WEBHOOK)
+    @mock.patch.object(scraper_notifications, "SLACK_WEBHOOK_URL", WEBHOOK)
     def test_slack_error_does_not_fail_run_completion(self):
         run = self.processing_run()
         with mock.patch(
-            "worker.notifications.requests.post", side_effect=requests.ConnectionError("down")
+            "scraper.notifications.requests.post", side_effect=requests.ConnectionError("down")
         ):
-            run_service.finish_run_if_done(run.pk)
+            services.finish_run_if_done(run.pk)
         run.refresh_from_db()
         self.assertEqual(run.status, ScrapeRun.COMPLETED)
 
@@ -1402,9 +1414,9 @@ class FailedRestaurantsAdminTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "failed_restaurants")
         self.assertContains(response, "Zomato ID")
-        self.assertContains(response, "9000")
-        self.assertContains(response, "success in 1")
-        self.assertContains(response, "success in 2")
+        self.assertContains(response, "9002")
+        self.assertNotContains(response, "success in 1")
+        self.assertNotContains(response, "success in 2")
         self.assertContains(response, "failed")
         self.assertNotContains(response, "https://example.invalid/failed-3/info")
 
@@ -1419,7 +1431,7 @@ class FailedRestaurantsAdminTests(TestCase):
             status=Job.FAILED, attempts=4, error="ValueError: still failing",
         )
 
-        response = self.client.get(reverse("admin:scraper_failedrestaurant_changelist"))
+        response = self.client.get(reverse("admin:scraper_failedrestaurant_changelist"), follow=True)
         index = self.client.get(reverse("admin:index"))
 
         self.assertEqual(response.status_code, 200)
@@ -1502,7 +1514,7 @@ class FailedRestaurantTableTests(WorkerDatabaseMixin, TestCase):
 
         self.assertFalse(FailedRestaurant.objects.filter(pk=job.pk).exists())
 
-        Job.objects.filter(pk=job.pk).update(attempts=1, error="boom")
+        Job.objects.filter(pk=job.pk).update(status=Job.FAILED, attempts=1, error="boom")
 
         failed = FailedRestaurant.objects.get(pk=job.pk)
         self.assertEqual(failed.job_ptr_id, job.pk)

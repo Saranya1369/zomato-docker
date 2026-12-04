@@ -21,12 +21,12 @@
   <tr><th>Postal code</th><td>{{ restaurant.postal_code|default:"–" }}</td></tr>
   <tr><th>Opening hours</th><td>{{ restaurant.opening_hours|default:"–" }}</td></tr>
   <tr><th>Restaurant UUID</th><td><code>{{ restaurant.restaurant_uuid }}</code></td></tr>
-  <tr><th>Reviews</th><td>{{ reviews|length }} saved
+  <tr><th>Reviews</th><td>{{ reviews.paginator.count }} saved
     <span class="badge b-{{ restaurant.display_review_status }}">{{ restaurant.display_review_status }}</span></td></tr>
 </table>
 
 <details class="dropdown" open>
-  <summary>Reviews ({{ reviews|length }})</summary>
+  <summary>Reviews ({{ reviews.paginator.count }})</summary>
   <div class="dropdown-body">
     {% for review in reviews %}
     <div class="card" style="margin-bottom:8px">
@@ -39,6 +39,17 @@
     {% empty %}
     <p class="muted" style="margin:0">No reviews saved.</p>
     {% endfor %}
+    {% if reviews.paginator.count %}
+    <nav aria-label="Review pagination" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+      {% if reviews.has_previous %}
+      <a href="?page={{ reviews.previous_page_number }}">Previous</a>
+      {% endif %}
+      <span class="muted">{{ reviews.start_index }}–{{ reviews.end_index }} of {{ reviews.paginator.count }} reviews · Page {{ reviews.number }} of {{ reviews.paginator.num_pages }}</span>
+      {% if reviews.has_next %}
+      <a href="?page={{ reviews.next_page_number }}">Next</a>
+      {% endif %}
+    </nav>
+    {% endif %}
   </div>
 </details>
 {% endblock %}

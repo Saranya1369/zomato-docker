@@ -11,6 +11,8 @@ __pycache__/
 *.py[cod]
 .venv/
 venv/
+.worker-stack.lock
+celerybeat-schedule*
 
 # Frontend dependencies/build output
 node_modules/

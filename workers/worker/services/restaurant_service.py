@@ -6,6 +6,7 @@ from .review_service import review_restaurant
 
 from ..repository import (
     fetch_restaurant,
+    fetch_run,
     is_cancelled,
     set_stage,
     update_restaurant,
@@ -14,6 +15,7 @@ from ..repository import (
 
 def process_restaurant(job):
     run_id=job["run_id"]; restaurant=fetch_restaurant(job["restaurant_id"]); item=job["payload"] or {}
+    restaurant["request_id"] = fetch_run(run_id)["run_uuid"]
     name=restaurant["restaurant_name"] or restaurant["restaurant_url"]
     if is_cancelled(run_id): return {}
     session=None

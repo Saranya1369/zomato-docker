@@ -20,7 +20,7 @@ const apiFetch = async (url, options = {}) => {
   if (!response.ok) {
     const message = typeof payload === 'string'
       ? payload
-      : payload?.error || 'Request failed';
+      : payload?.error || payload?.detail || 'Request failed';
 
     if (response.status === 401) {
       window.dispatchEvent(new Event('auth-required'));

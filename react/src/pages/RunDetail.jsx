@@ -9,42 +9,82 @@ import { dash, fmtFull, fmtShort, shortUuid, truncate } from '../utils/format.js
 const activeStatuses = ['queued', 'discovering', 'processing'];
 
 export default function RunDetail({ id }) {
+  return <RunDetailContent key={id} id={id} />;
+}
+
+function RunDetailContent({ id }) {
   const [detail, setDetail] = useState(null);
   const [notice, setNotice] = useState(null);
-
-  const load = async () => {
-    try {
-      setDetail(await getJson(`/api/runs/${id}`));
-    } catch (error) {
-      setNotice({ type: 'error', text: error.message });
-    }
-  };
+  const [page, setPage] = useState(1);
+  const [loading, setLoading] = useState(true);
+  const [refresh, setRefresh] = useState(0);
+  const [retryCount, setRetryCount] = useState(0);
+  const [retrying, setRetrying] = useState(false);
 
   useEffect(() => {
+    let active = true;
+    let inFlight = false;
+    const load = async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const payload = await getJson(`/api/runs/${id}?page=${page}`);
+        const failures = await getJson(`/api/runs/${id}/retry-restaurants`);
+        if (active) {
+          setDetail(payload);
+          setRetryCount(failures.failed_count);
+          setNotice(null);
+        }
+      } catch (error) {
+        if (active) setNotice({ type: 'error', text: error.message });
+      } finally {
+        inFlight = false;
+        if (active) setLoading(false);
+      }
+    };
+    setLoading(true);
     load();
     const timer = setInterval(load, 5000);
-    return () => clearInterval(timer);
-  }, [id]);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [id, page, refresh]);
 
   const stopRun = async () => {
     try {
       await postJson(`/api/runs/${id}/cancel`, {});
-      await load();
+      setRefresh((value) => value + 1);
     } catch (error) {
       setNotice({ type: 'error', text: error.message });
     }
   };
 
-  if (!detail) return <p className="muted">Loading…</p>;
+  const retryRestaurants = async () => {
+    setRetrying(true);
+    try {
+      await postJson(`/api/runs/${id}/retry-restaurants`, {});
+      setRefresh((value) => value + 1);
+    } catch (error) {
+      setNotice({ type: 'error', text: error.message });
+    } finally {
+      setRetrying(false);
+    }
+  };
+
+  if (!detail) return notice
+    ? <ul className="messages"><li className={notice.type}>{notice.text}</li></ul>
+    : <p className="muted">Loading…</p>;
 
   const run = detail.run;
   const isActive = activeStatuses.includes(run.status);
   const processed = (Number(run.jobs_done) || 0) + (Number(run.jobs_failed) || 0);
   const target = Math.max(Number(run.processing_target) || 0, Number(run.discovered) || 0, processed);
   const percent = target ? Math.min(100, Math.round((100 * processed) / target)) : 0;
-  const running = detail.jobs.filter((job) => job.status === 'running');
-  const failedJobs = detail.jobs.filter((job) => job.status === 'failed');
-  const restaurantJobs = detail.jobs.filter((job) => job.kind !== 'discover');
+  const running = detail.running;
+  const failedJobs = detail.failed;
+  const restaurantJobs = detail.jobs;
+  const pagination = detail.pagination;
 
   return (
     <>
@@ -63,12 +103,17 @@ export default function RunDetail({ id }) {
 
       {notice ? <ul className="messages"><li className={notice.type}>{notice.text}</li></ul> : null}
 
-      <div style={{ marginBottom: '16px' }}>
+      <div style={{ marginBottom: '16px', display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
         {isActive ? (
-          <button type="button" onClick={stopRun} style={{ marginRight: '8px' }}>Stop this collection</button>
+          <button type="button" onClick={stopRun}>Stop this collection</button>
         ) : null}
         {run.details_passed ? (
           <a className="button secondary" href={`/api/runs/${run.id}/csv`}>Download CSV</a>
+        ) : null}
+        {retryCount > 0 ? (
+          <button type="button" disabled={retrying || run.cancel_requested} onClick={retryRestaurants}>
+            {retrying ? 'Queueing…' : `Retry Failed Restaurants (${retryCount})`}
+          </button>
         ) : null}
       </div>
 
@@ -88,7 +133,7 @@ export default function RunDetail({ id }) {
         <StatCard label="URLs stored for city" value={run.urls_stored} />
         <StatCard label="Details passed" value={run.details_passed} />
         <StatCard label="Details failed" value={run.details_failed} />
-        <StatCard label="Jobs failed after retries" value={run.jobs_failed} />
+        <StatCard label="Jobs awaiting manual retry" value={run.jobs_failed} />
         <StatCard label="Reviews saved" value={run.reviews_saved} />
         <StatCard label="Reviews complete / none" value={`${run.reviews_completed} / ${run.reviews_no_reviews}`} />
         <StatCard label="Reviews partial / failed" value={`${run.reviews_partial} / ${run.reviews_failed}`} />
@@ -111,7 +156,7 @@ export default function RunDetail({ id }) {
         </Dropdown>
       ) : isActive ? (
         <p className="muted">
-          Waiting for a worker. Start one with
+          Waiting for dispatch or an available worker. Start Beat, the dispatcher, and scraping workers with{' '}
           <code>./workers/run_worker.sh</code>.
         </p>
       ) : null}
@@ -123,7 +168,7 @@ export default function RunDetail({ id }) {
             <tbody>
               {failedJobs.map((job) => (
                 <tr key={job.id}>
-                  <td>{job.restaurant_name || job.kind}</td>
+                  <td>{job.restaurant_id ? <a href={`#/restaurants/${job.restaurant_id}?run=${id}`}>{job.restaurant_name || job.kind}</a> : job.kind}</td>
                   <td><code>{truncate(job.error, 300)}</code></td>
                 </tr>
               ))}
@@ -132,7 +177,7 @@ export default function RunDetail({ id }) {
         </Dropdown>
       ) : null}
 
-      <Dropdown title={`Total restaurants in this run (${run.processing_target || run.discovered || run.urls_stored || restaurantJobs.length})`} open>
+      <Dropdown title={`Total restaurants in this run (${pagination.total})`} open>
         {restaurantJobs.length ? (
           <div className="scroll">
             <table>
@@ -148,16 +193,16 @@ export default function RunDetail({ id }) {
                     : String(job.review_status || '').includes('partial') ? 'partial'
                       : job.review_status === 'failed' ? 'failed'
                         : job.review_status === 'cancelled' ? 'cancelled'
-                          : job.status === 'queued' ? 'pending' : 'in_progress';
+                          : ['pending', 'queued'].includes(job.status) ? 'pending' : 'in_progress';
                   return (
                     <tr key={job.id}>
                       <td>
-                        <a href={`#/restaurants/${job.restaurant_id}`}>
+                        <a href={`#/restaurants/${job.restaurant_id}?run=${id}`}>
                           {job.restaurant_name || job.restaurant_url}
                         </a>
                       </td>
                       <td><code>{dash(job.zomato_restaurant_id)}</code></td>
-                      <td><code>{shortUuid(job.request_id || run.run_uuid)}</code></td>
+                       <td><code>{shortUuid(run.run_uuid)}</code></td>
                       <td><Badge value={job.status} /></td>
                       <td>{dash(job.rating)}</td>
                       <td>{dash(job.cuisine)}</td>
@@ -173,6 +218,15 @@ export default function RunDetail({ id }) {
           </div>
         ) : (
           <p className="muted" style={{ padding: '12px 16px', margin: 0 }}>No restaurants queued yet.</p>
+        )}
+        {pagination.total > 0 && (
+          <nav aria-label="Restaurant pagination" aria-busy={loading} style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap', padding: '12px 16px' }}>
+            <button type="button" disabled={loading || !pagination.has_previous} onClick={() => setPage(pagination.page - 1)}>Previous</button>
+            <span className="muted" role="status">
+              {loading ? 'Loading restaurants…' : `${pagination.start}–${pagination.end} of ${pagination.total} restaurants · Page ${pagination.page} of ${pagination.total_pages}`}
+            </span>
+            <button type="button" disabled={loading || !pagination.has_next} onClick={() => setPage(pagination.page + 1)}>Next</button>
+          </nav>
         )}
       </Dropdown>
     </>

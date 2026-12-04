@@ -54,7 +54,7 @@ class CityResolutionTests(unittest.TestCase):
         session = requests.Session()
         with patch.object(session, "get") as get, patch.object(
             discovery, "extract_search_context_from_html",
-            return_value=("search-id", 10, {}, {}, {"cityId": 1, "cityName": "Delhi NCR"}),
+            return_value=("search-id", 10, {}, {}, {"cityId": 1, "cityName": "Delhi NCR"}, []),
         ), patch.object(discovery, "log"):
             get.return_value.status_code = 200
             with self.assertRaisesRegex(RuntimeError, "Restaurant page location mismatch"):

@@ -1,24 +1,39 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { getJson } from '../api/client.js';
 import Badge from '../components/Badge.jsx';
 import Dropdown from '../components/Dropdown.jsx';
+import FailedReviewPages from '../components/FailedReviewPages.jsx';
 import { dash, shortUuid } from '../utils/format.js';
 
-export default function RestaurantDetail({ id }) {
+export default function RestaurantDetail({ id, runId }) {
+  return <RestaurantReviews key={`${id}-${runId}`} id={id} runId={runId} />;
+}
+
+function RestaurantReviews({ id, runId }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
+  const [page, setPage] = useState(1);
+  const [loading, setLoading] = useState(true);
+  const [refresh, setRefresh] = useState(0);
+  const refreshReviews = useCallback(() => setRefresh((value) => value + 1), []);
 
   useEffect(() => {
-    getJson(`/api/restaurants/${id}`)
-      .then(setData)
-      .catch((requestError) => setError(requestError.message));
-  }, [id]);
+    let active = true;
+    setLoading(true);
+    setError('');
+    getJson(`/api/restaurants/${id}?page=${page}`)
+      .then((payload) => { if (active) setData(payload); })
+      .catch((requestError) => { if (active) setError(requestError.message); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [id, page, refresh]);
 
   if (error) return <ul className="messages"><li className="error">{error}</li></ul>;
   if (!data) return <p className="muted">Loading…</p>;
 
   const restaurant = data.restaurant;
   const reviews = data.reviews;
+  const pagination = data.pagination;
 
   return (
     <>
@@ -47,14 +62,17 @@ export default function RestaurantDetail({ id }) {
           <tr>
             <th>Reviews</th>
             <td>
-              {reviews.length} saved
+              {pagination.total} saved
               <Badge value={restaurant.review_status === 'complete' ? 'completed' : 'in_progress'} />
             </td>
           </tr>
         </tbody>
       </table>
 
-      <Dropdown title={`Reviews (${reviews.length})`} open>
+      <FailedReviewPages restaurantId={id} runId={runId} onFinished={refreshReviews} />
+
+      <Dropdown title={`Reviews (${pagination.total})`} open>
+        <div aria-busy={loading}>
         {reviews.length ? (
           reviews.map((review) => (
             <div className="card" key={review.id} style={{ marginBottom: '8px' }}>
@@ -69,6 +87,16 @@ export default function RestaurantDetail({ id }) {
         ) : (
           <p className="muted" style={{ margin: 0 }}>No reviews saved.</p>
         )}
+        {pagination.total > 0 && (
+          <nav aria-label="Review pagination" style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
+            <button type="button" disabled={loading || !pagination.has_previous} onClick={() => setPage(pagination.page - 1)}>Previous</button>
+            <span className="muted" role="status">
+              {loading ? 'Loading reviews…' : `${pagination.start}–${pagination.end} of ${pagination.total} reviews · Page ${pagination.page} of ${pagination.total_pages}`}
+            </span>
+            <button type="button" disabled={loading || !pagination.has_next} onClick={() => setPage(pagination.page + 1)}>Next</button>
+          </nav>
+        )}
+        </div>
       </Dropdown>
     </>
   );

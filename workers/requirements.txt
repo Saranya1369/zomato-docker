@@ -1,5 +1,8 @@
 psycopg[binary]>=3.2,<4
 requests>=2.31,<3
 redis>=5,<7
-rq>=2,<3
+# Kombu 5.7 uses ZRANGE BYSCORE, which requires Redis >=6.2.
+celery[redis]>=5.4,<5.7
+kombu>=5.4,<5.7
+flower>=2.0,<3
 python-dotenv>=1.0,<2

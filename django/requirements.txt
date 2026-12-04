@@ -1,8 +1,10 @@
 Django>=5.2,<6.0
+djangorestframework>=3.16,<4.0
 psycopg[binary]>=3.2
 requests>=2.31
-django-rq>=3.0,<4.0
-rq>=2.0,<3.0
+# Match the worker transport; the current Redis server is 6.0.
+celery[redis]>=5.4,<5.7
+kombu>=5.4,<5.7
 redis>=5.0,<7.0
 google-auth==2.63.1
 python-dotenv==1.2.4

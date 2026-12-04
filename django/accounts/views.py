@@ -1,12 +1,10 @@
-import json
-
 from django.conf import settings
 from django.contrib.auth import get_user_model, login, logout
 from django.db import transaction
-from django.http import JsonResponse
 from django.middleware.csrf import get_token
 from django.views.decorators.csrf import csrf_protect
-from django.views.decorators.http import require_GET, require_POST
+from rest_framework.decorators import api_view
+from rest_framework.response import Response
 
 from google.auth import exceptions as google_exceptions
 from google.auth.transport import requests as google_requests
@@ -23,26 +21,26 @@ def user_data(user):
     }
 
 
-@require_POST
+@api_view(["POST"])
 @csrf_protect
 def google_login(request):
     try:
-        data = json.loads(request.body)
+        data = request.data
         credential = data.get("credential")
     except (ValueError, AttributeError):
-        return JsonResponse(
+        return Response(
             {"error": "Invalid request"},
             status=400,
         )
 
     if not isinstance(credential, str) or not credential:
-        return JsonResponse(
+        return Response(
             {"error": "Google credential is required"},
             status=400,
         )
 
     if not settings.GOOGLE_CLIENT_ID:
-        return JsonResponse(
+        return Response(
             {"error": "Google authentication is not configured"},
             status=503,
         )
@@ -54,7 +52,7 @@ def google_login(request):
             settings.GOOGLE_CLIENT_ID,
         )
     except (ValueError, google_exceptions.GoogleAuthError):
-        return JsonResponse(
+        return Response(
             {"error": "Google authentication failed"},
             status=401,
         )
@@ -63,13 +61,13 @@ def google_login(request):
     google_sub = info.get("sub")
 
     if not google_sub or not email or not info.get("email_verified"):
-        return JsonResponse(
+        return Response(
             {"error": "Invalid Google identity"},
             status=403,
         )
 
     if settings.GOOGLE_ALLOWED_EMAILS and email not in settings.GOOGLE_ALLOWED_EMAILS:
-        return JsonResponse(
+        return Response(
             {"error": "This Google account is not authorized"},
             status=403,
         )
@@ -101,7 +99,7 @@ def google_login(request):
         user = account.user
 
         if not user.is_active:
-            return JsonResponse(
+            return Response(
                 {"error": "Account is disabled"},
                 status=403,
             )
@@ -121,16 +119,16 @@ def google_login(request):
         backend="django.contrib.auth.backends.ModelBackend",
     )
 
-    return JsonResponse({
+    return Response({
         "authenticated": True,
         "user": user_data(user),
         "csrfToken": get_token(request),
     })
 
 
-@require_GET
+@api_view(["GET"])
 def current_user(request):
-    return JsonResponse({
+    return Response({
         "authenticated": request.user.is_authenticated,
         "user": (
             user_data(request.user)
@@ -141,12 +139,12 @@ def current_user(request):
     })
 
 
-@require_POST
+@api_view(["POST"])
 @csrf_protect
 def logout_user(request):
     logout(request)
 
-    return JsonResponse({
+    return Response({
         "authenticated": False,
         "csrfToken": get_token(request),
     })

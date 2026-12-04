@@ -1,6 +1,7 @@
 import csv
 
 from django.contrib import messages
+from django.core.paginator import Paginator
 from django.db.models import Count, OuterRef, Q, Subquery
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -46,7 +47,7 @@ def home(request):
         active = (
             ScrapeRun.objects.filter(status__in=ScrapeRun.ACTIVE_STATUSES)
             .exclude(location=None)
-            .filter(jobs__status__in=(Job.QUEUED, Job.RUNNING))
+            .filter(jobs__status__in=(Job.PENDING, Job.QUEUED, Job.RUNNING))
             .distinct()
             .select_related("location")
             .order_by("-created_at")
@@ -58,7 +59,7 @@ def home(request):
     if selected:
         selected_restaurants = selected.restaurants.filter(details_saved=True).prefetch_related("reviews")
     return render(request, "scraper/home.html", {
-        "runs": ScrapeRun.objects.select_related("location").all()[:20],
+        "runs": ScrapeRun.objects.select_related("location").order_by("-created_at", "-pk"),
         "locations": locations,
         "selected_location": selected,
         "selected_restaurants": selected_restaurants,
@@ -82,7 +83,7 @@ def run_detail(request, pk):
         urls_stored = 0
     return render(request, "scraper/run_detail.html", {
         "run": run,
-        "jobs": jobs,
+        "jobs": Paginator(jobs, 50).get_page(request.GET.get("page", 1)),
         "running": run.jobs.filter(status=Job.RUNNING),
         "failed_jobs": run.jobs.filter(status=Job.FAILED),
         "urls_stored": urls_stored,
@@ -131,15 +132,21 @@ def restaurant_detail(request, pk):
     restaurant = get_object_or_404(Restaurant.objects.select_related("location"), pk=pk)
     return render(request, "scraper/restaurant_detail.html", {
         "restaurant": restaurant,
-        "reviews": restaurant.reviews.all(),
+        "reviews": Paginator(
+            restaurant.reviews.order_by("page", "position", "pk"), 100,
+        ).get_page(request.GET.get("page", 1)),
     })
 
 
 def queue_dashboard(request):
     reconcile_stale_runs()
-    counts = {status: Job.objects.filter(status=status).count() for status, _ in Job.STATUS_CHOICES}
+    counts = {
+        status: Job.objects.filter(status=status).count()
+        for status, _ in Job.STATUS_CHOICES if status != Job.CANCELLED
+    }
     by_kind = {
-        kind: Job.objects.filter(kind=kind).count() for kind, _ in Job.KIND_CHOICES
+        kind: Job.objects.exclude(status=Job.CANCELLED).filter(kind=kind).count()
+        for kind, _ in Job.KIND_CHOICES
     }
     running = (
         Job.objects.filter(status=Job.RUNNING)
@@ -170,7 +177,7 @@ def queue_dashboard(request):
     )
     active_runs = (
         ScrapeRun.objects.filter(status__in=ScrapeRun.ACTIVE_STATUSES)
-        .filter(jobs__status__in=(Job.QUEUED, Job.RUNNING))
+        .filter(jobs__status__in=(Job.PENDING, Job.QUEUED, Job.RUNNING))
         .distinct()
         .select_related("location")
         .order_by("-created_at")

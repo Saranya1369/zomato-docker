@@ -1,28 +1,41 @@
-"""Scraping run completion and notification management."""
+"""Scraping run job persistence + backend completion signal."""
 
+from psycopg.types.json import Jsonb
+
+from ..celery_app import app
+from ..config import BACKEND_QUEUE
 from ..db import connection, one
-from ..repository import now, bump
-from ..notifications import notify_run_completed
+from ..repository import now
+from ..worker_logging import log
+
+RUN_COMPLETION_TASK = "scraper.tasks.run_completion"
 
 
-def finish_run_if_done(run_id):
+def notify_backend_completion(run_id):
+    """Ask Django to check run completion + notify; worker does no Slack."""
+    try:
+        app.send_task(RUN_COMPLETION_TASK, args=[run_id], queue=BACKEND_QUEUE)
+    except Exception as exc:
+        log(f"[COMPLETION] Could not signal backend for run #{run_id}: {exc}")
+
+
+def finish_restaurant_job(run_id, job_id=None, job_fields=None, **counters):
+    failed = counters.get("reviews_failed") or counters.get("details_failed")
+    counters["jobs_failed" if failed else "jobs_done"] = 1
     with connection() as conn:
         with conn.cursor() as cur:
-            active = one(cur, "SELECT COUNT(*) AS n FROM scraper_job WHERE run_id=%s AND status IN ('queued','running')", (run_id,))
-            if active["n"]: return
-            run = one(cur, "SELECT * FROM scraper_scraperun WHERE id=%s FOR UPDATE", (run_id,))
-            if not run or run["status"] not in ("processing", "completed"): return
-            if run["jobs_done"] + run["jobs_failed"] < run["processing_target"]: return
-            should_notify = run["status"] != "completed"
-            err = f"{run['jobs_failed']} restaurant job(s) failed after retries." if run["jobs_failed"] else run["error"]
-            cur.execute("UPDATE scraper_scraperun SET status='completed', finished_at=%s, error=%s WHERE id=%s", (now(), err, run_id))
-            run["status"] = "completed"; run["finished_at"] = now(); run["error"] = err
-    if should_notify: notify_run_completed(run)
-
-
-def finish_restaurant_job(run_id, **counters):
-    if counters.get("reviews_failed"):
-        bump(run_id, jobs_failed=1, **counters)
-    else:
-        bump(run_id, jobs_done=1, **counters)
-    finish_run_if_done(run_id)
+            # Match the retry endpoint's lock order and publish terminal status
+            # together with counters, so a click cannot race result accounting.
+            cur.execute("SELECT id FROM scraper_scraperun WHERE id=%s FOR UPDATE", (run_id,))
+            if job_id is not None:
+                fields = {"status": "failed" if failed else "done", "finished_at": now(),
+                          "retry_at": None, "stage": "Awaiting manual retry" if failed else ""}
+                if not failed:
+                    fields["error"] = ""
+                fields.update(job_fields or {})
+                assignments = ",".join(f'"{key}"=%s' for key in fields)
+                cur.execute(f"UPDATE scraper_job SET {assignments}, attempts=attempts+%s, payload=payload || %s WHERE id=%s",
+                            list(fields.values()) + [int(bool(failed)), Jsonb({"_result_counters": counters}), job_id])
+            sets = ",".join(f'"{key}"="{key}"+%s' for key in counters)
+            cur.execute(f"UPDATE scraper_scraperun SET {sets} WHERE id=%s", list(counters.values()) + [run_id])
+    notify_backend_completion(run_id)

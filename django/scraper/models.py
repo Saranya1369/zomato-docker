@@ -173,12 +173,14 @@ class Job(models.Model):
     RESTAURANT = "restaurant"
     KIND_CHOICES = [(DISCOVER, "Discover URLs"), (RESTAURANT, "Restaurant")]
 
+    PENDING = "pending"
     QUEUED = "queued"
     RUNNING = "running"
     DONE = "done"
     FAILED = "failed"
     CANCELLED = "cancelled"
     STATUS_CHOICES = [
+        (PENDING, "Pending dispatch"),
         (QUEUED, "Queued"),
         (RUNNING, "Running"),
         (DONE, "Done"),
@@ -240,7 +242,7 @@ class ReviewsFailed(models.Model):
     job = models.ForeignKey(Job, on_delete=models.CASCADE, related_name="failed_review_pages")
     restaurant_uuid = models.UUIDField(db_index=True)
     page_number = models.PositiveIntegerField()
-    retry_count = models.PositiveSmallIntegerField(default=0)
+    retry_count = models.PositiveIntegerField(default=0)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=PENDING)
     error_message = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -253,10 +255,9 @@ class ReviewsFailed(models.Model):
         indexes = [models.Index(fields=["status", "page_number"])]
         constraints = [
             models.UniqueConstraint(
-                fields=["restaurant_uuid", "page_number"],
+                fields=["job", "page_number"],
                 name="unique_failed_review_page",
             ),
-            models.CheckConstraint(condition=models.Q(retry_count__lte=3), name="failed_review_max_retries"),
         ]
 
     def __str__(self):

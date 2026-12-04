@@ -1,5 +1,6 @@
-"""Standalone worker configuration. No Django imports or settings required."""
+"""worker configuration. No Django imports or settings required."""
 import os
+from urllib.parse import quote
 from pathlib import Path
 
 try:
@@ -25,13 +26,13 @@ REDIS_HOST = env("REDIS_HOST", "localhost")
 REDIS_PORT = int(env("REDIS_PORT", "6379"))
 REDIS_DB = int(env("REDIS_DB", "0"))
 REDIS_PASSWORD = env("REDIS_PASSWORD", "")
-REDIS_URL = env("REDIS_URL", f"redis://:{REDIS_PASSWORD}@{REDIS_HOST}:{REDIS_PORT}/{REDIS_DB}" if REDIS_PASSWORD else f"redis://{REDIS_HOST}:{REDIS_PORT}/{REDIS_DB}")
-QUEUE_NAME = env("RQ_QUEUE", "default")
-SLACK_WEBHOOK_URL = env("SLACK_WEBHOOK_URL", "")
-SLACK_FILE = BASE_DIR / "slack_webhook.txt"
-if not SLACK_WEBHOOK_URL and SLACK_FILE.exists():
-    SLACK_WEBHOOK_URL = SLACK_FILE.read_text().strip()
-SLACK_TIMEOUT = float(env("SLACK_WEBHOOK_TIMEOUT", "5"))
+REDIS_URL = env("REDIS_URL", f"redis://:{quote(REDIS_PASSWORD, safe='')}@{REDIS_HOST}:{REDIS_PORT}/{REDIS_DB}" if REDIS_PASSWORD else f"redis://{REDIS_HOST}:{REDIS_PORT}/{REDIS_DB}")
+CELERY_BROKER_URL = env("CELERY_BROKER_URL", REDIS_URL)
+QUEUE_NAME = env("CELERY_QUEUE", "scraping")
+WORKER_CONCURRENCY = int(env("CELERY_WORKER_CONCURRENCY", "1"))
+WORKER_HOSTNAME = env("CELERY_WORKER_HOSTNAME", "celery@worker")
+# Queue for Django-side tasks (scraper.tasks.run_completion); match django settings.
+BACKEND_QUEUE = env("CELERY_BACKEND_QUEUE", "backend")
 
 CLIENT_SETTINGS = {
     "REQUEST_TIMEOUT": int(env("REQUEST_TIMEOUT", "30")),

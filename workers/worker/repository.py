@@ -47,6 +47,9 @@ def pending_failed_review(job):
     restaurant = fetch_restaurant(job["restaurant_id"])
     if not restaurant or not restaurant.get("restaurant_uuid"):
         return None, None
+    # A restaurant can be reused by a newer run. Attribute this attempt's
+    # saved reviews to the job's run, not the restaurant's latest request.
+    restaurant["request_id"] = fetch_run(job["run_id"])["run_uuid"]
     with connection() as conn:
         with conn.cursor() as cur:
             row = one(cur, """
@@ -130,12 +133,12 @@ def save_review_page(restaurant, page, items, total_reviews, next_page, advance_
             return row["n"]
 
 
-def update_restaurant(restaurant_id, **fields):
+def update_restaurant(restaurant_pk, **fields):
     if not fields: return
     cols=list(fields)
     sql="UPDATE scraper_restaurant SET "+",".join(f'"{c}"=%s' for c in cols)+",updated_at=%s WHERE id=%s"
     with connection() as conn:
-        with conn.cursor() as cur: cur.execute(sql,[fields[c] for c in cols]+[now(),restaurant_id])
+        with conn.cursor() as cur: cur.execute(sql,[fields[c] for c in cols]+[now(),restaurant_pk])
 
 
 def has_saved_data(restaurant_id):

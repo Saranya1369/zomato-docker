@@ -11,13 +11,14 @@ import { getJson, postJson } from './api/client.js';
 
 const parseRoute = () => {
   const hash = window.location.hash.replace(/^#/, '');
-  const parts = hash.split('/').filter(Boolean);
+  const [path, query] = hash.split('?');
+  const parts = path.split('/').filter(Boolean);
 
   if (parts[0] === 'runs' && parts[1])
     return { page: 'run', id: Number(parts[1]) };
 
   if (parts[0] === 'restaurants' && parts[1])
-    return { page: 'restaurant', id: Number(parts[1]) };
+    return { page: 'restaurant', id: Number(parts[1]), runId: new URLSearchParams(query).get('run') };
 
   if (parts[0] === 'queue')
     return { page: 'jobs' };
@@ -101,7 +102,7 @@ export default function App() {
           : null}
 
         {route.page === 'restaurant'
-          ? <RestaurantDetail id={route.id} />
+          ? <RestaurantDetail id={route.id} runId={route.runId} />
           : null}
       </main>
     </>

@@ -54,7 +54,7 @@ export default function Jobs() {
 
   const counts = data.counts || {};
   const kinds = data.by_kind || {};
-  const isRefreshing = Number(counts.running || 0) > 0;
+  const isRefreshing = ['pending', 'queued', 'running'].some((status) => Number(counts[status] || 0) > 0);
 
   return (
     <>
@@ -63,11 +63,11 @@ export default function Jobs() {
       {error ? <ul className="messages"><li className="error">{error}</li></ul> : null}
 
       <div className="grid">
+        <StatCard label="Pending dispatch" value={counts.pending || 0} />
         <StatCard label="Queued" value={counts.queued || 0} />
         <StatCard label="Running" value={counts.running || 0} />
         <StatCard label="Success" value={counts.done || 0} />
         <StatCard label="Failed" value={counts.failed || 0} />
-        <StatCard label="Cancelled" value={counts.cancelled || 0} />
         <StatCard label="Active workers" value={data.active_workers.length} />
         <StatCard label="Discover jobs" value={kinds.discover || 0} />
         <StatCard label="Restaurant jobs" value={kinds.restaurant || 0} />

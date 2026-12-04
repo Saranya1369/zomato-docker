@@ -33,7 +33,7 @@ export default function Home() {
   const load = async () => {
     try {
       const [runsData, locationsData, queueData] = await Promise.all([
-        getJson('/api/runs?limit=20'),
+        getJson('/api/runs'),
         getJson('/api/locations?limit=500'),
         getJson('/api/queue?limit=5'),
       ]);
@@ -115,7 +115,7 @@ export default function Home() {
         </button>
       </form>
 
-      <Dropdown title="Recent runs" open>
+      <Dropdown title={`All runs (${runs.length})`} open>
         {runs.length ? (
           <div className="scroll">
             <table>

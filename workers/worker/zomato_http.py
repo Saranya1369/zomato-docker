@@ -10,6 +10,7 @@ import requests
 
 from .zomato_session import (
     AUTH_COOKIE_NAMES,
+    COOKIE_FILE,
     _cookie_value,
     sync_csrf_header,
     refresh_session_cookies,
@@ -153,7 +154,7 @@ def request_json(session, method, url, **kwargs):
             "reloading cookies.txt. Zomato is still rejecting this endpoint/session. "
             "Clear Zomato site cookies in your browser, log in again, click Load more on a "
             "reviews page, and paste the fresh full Cookie header (including zat/ttaz) into "
-            "scraper/cookies.txt. Set ZOMATO_USER_AGENT to your browser's exact user-agent if it still rejects."
+            f"{COOKIE_FILE}. Set ZOMATO_USER_AGENT to your browser's exact user-agent if it still rejects."
         )
         error.response = response
         raise error

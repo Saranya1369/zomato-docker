@@ -16,6 +16,9 @@ urlpatterns = [
     re_path(r"^api/runs/?$", api.runs, name="api_runs"),
     re_path(r"^api/runs/(?P<pk>\d+)/?$", api.run_detail, name="api_run_detail"),
     re_path(r"^api/runs/(?P<pk>\d+)/cancel/?$", api.run_cancel, name="api_run_cancel"),
+    re_path(r"^api/runs/(?P<pk>\d+)/retry-restaurants/?$", api.run_retry_restaurants, name="api_retry_restaurants"),
+    re_path(r"^api/runs/(?P<pk>\d+)/restaurants/(?P<restaurant_id>\d+)/retry-reviews/?$", api.restaurant_retry_reviews, name="api_retry_reviews"),
+    re_path(r"^api/restaurants/(?P<pk>\d+)/failure-runs/?$", api.restaurant_failure_runs, name="api_restaurant_failure_runs"),
     re_path(r"^api/runs/(?P<pk>\d+)/csv/?$", views.run_csv, name="api_run_csv"),
     re_path(r"^api/locations/?$", api.locations_list, name="api_locations"),
     re_path(

@@ -51,7 +51,7 @@
   </div>
 </details>
 {% elif run.is_active %}
-<p class="muted">Waiting for a worker. If this stays for more than a few seconds, restart <code>python manage.py runserver</code>.</p>
+<p class="muted">Waiting for dispatch or an available worker. Start Beat, the dispatcher, and scraping workers with <code>./workers/run_worker.sh</code>.</p>
 {% endif %}
 
 {% if failed_jobs %}
@@ -69,7 +69,7 @@
 {% endif %}
 
 <details class="dropdown" open>
-  <summary>Restaurants in this run{% if jobs %} ({{ jobs|length }}){% endif %}</summary>
+  <summary>Restaurants in this run ({{ jobs.paginator.count }})</summary>
   <div class="dropdown-body flush">
     {% if jobs %}
     <div class="scroll"><table>
@@ -98,6 +98,15 @@
       </tr>
       {% endwith %}{% endfor %}
     </table></div>
+    <nav aria-label="Restaurant pagination" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:12px 16px">
+      {% if jobs.has_previous %}
+      <a href="?page={{ jobs.previous_page_number }}">Previous</a>
+      {% endif %}
+      <span class="muted">{{ jobs.start_index }}–{{ jobs.end_index }} of {{ jobs.paginator.count }} restaurants · Page {{ jobs.number }} of {{ jobs.paginator.num_pages }}</span>
+      {% if jobs.has_next %}
+      <a href="?page={{ jobs.next_page_number }}">Next</a>
+      {% endif %}
+    </nav>
     {% else %}
     <p class="muted" style="padding:12px 16px;margin:0">No restaurants queued yet.</p>
     {% endif %}

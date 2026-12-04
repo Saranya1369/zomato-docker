@@ -22,11 +22,13 @@
 <div id="content-main">
   <div class="module">
     <h2>failed_restaurants</h2>
-    <p class="help">Restaurants whose first scrape attempt failed. Status shows the retry where they recovered, or failed after all retries.</p>
+    <p class="help">Currently failed restaurant jobs, listed separately for each run. Retry restaurants from the run dashboard, or review pages from the restaurant dashboard.</p>
     <table class="failed-table">
       <thead>
         <tr>
           <th>Restaurant</th>
+          <th>Job ID</th>
+          <th>Request UUID</th>
           <th>Zomato ID</th>
           <th>City</th>
           <th>Run</th>
@@ -40,6 +42,8 @@
         {% for row in failed_restaurants %}
         <tr>
           <td><a href="{% url 'admin:scraper_restaurant_change' row.restaurant.id %}">{{ row.restaurant.restaurant_name|default:row.restaurant.restaurant_url }}</a></td>
+          <td>{{ row.job.id }}</td>
+          <td><code>{{ row.run.run_uuid }}</code></td>
           <td><code>{{ row.restaurant.restaurant_id|default:"–" }}</code></td>
           <td>{{ row.restaurant.city }}</td>
           <td><a href="{% url 'admin:scraper_scraperun_change' row.run.id %}">#{{ row.run.id }}</a></td>
@@ -49,7 +53,7 @@
           <td class="error">{{ row.job.error|default:""|truncatechars:160 }}</td>
         </tr>
         {% empty %}
-        <tr><td colspan="8">No restaurants have failed an attempt yet.</td></tr>
+        <tr><td colspan="10">No restaurant jobs are currently failed.</td></tr>
         {% endfor %}
       </tbody>
     </table>
